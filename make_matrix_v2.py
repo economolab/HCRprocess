@@ -7,6 +7,7 @@ matrix.
 # %% imports
 
 import os
+import pickle
 import tifffile
 
 import numpy as np
@@ -57,6 +58,8 @@ cell_df['Cell ID'] = cell_df['Cell ID'].astype(str)
 for i in range(cell_df.shape[0]):
     cell_df.loc[i,"Cell ID"] = exp_name + '_' + uniq_id + '_' + str(i+1)
     
+section_norm_factors = {}
+    
 gene_to_fluo = {
     "phox2b": "Alexa Fluor 594",
     "ralyl": "Alexa Fluor 647",
@@ -92,6 +95,11 @@ quant_gene_ims = dict(zip(quant_genes, quant_gene_ims))
 masks_im = tifffile.imread(mask_im_f)
 masks_im = np.transpose(masks_im,[1,2,0])
 
+cp_mask_im_f = os.path.join(os.path.dirname(mask_im_f), uniq_id + '_cp_masks.tif')
+cp_masks_im = tifffile.imread(cp_mask_im_f)
+cp_masks_im = np.transpose(cp_masks_im,[1,2,0])
+cp_masks_im = (cp_masks_im > 0)
+
 pp_masks_im = filter_data.filt_masks_im_pp(masks_im, cell_df)
 row_slice, col_slice = img_utils.make_crop_slices(pp_masks_im)
 
@@ -103,8 +111,13 @@ from kneed import KneeLocator
 
 from scipy.interpolate import UnivariateSpline
 
-def set_thresh(image, fluo, inlier_planes, min_spots=int(100), max_spots=int(1e5), 
+def set_thresh(image, fluo, min_spots=int(100), max_spots=int(1e5), 
                num_evals=100, gene=None, save_threshs=True, plot_fit=False):
+    
+    image, inlier_planes = img_utils.correct_depth_attenuation(image, 
+                                                scale_to_log_filter=True,
+                                                plot_fit=False,
+                                                fluo=fluo)
     
     psf_sigma = img_utils.calc_psf_sigma(fluo)
     voxel_size = 325
@@ -145,19 +158,12 @@ def set_thresh(image, fluo, inlier_planes, min_spots=int(100), max_spots=int(1e5
         spots, _ = spots_thresholding(im_filtered[:,:,k], spots_mask, kl.knee, remove_duplicate=False)
         first_spots.append(len(spots))
         
-    # spots_inlier = np.array(final_spots)[inlier_planes]
     threshs_inlier = np.array(first_thresh)[inlier_planes]
     
     z_plane = np.arange(n_planes)
     z_plane_inlier = z_plane[inlier_planes]
     smooth_thresh = matrix_utils.fit_threshold_curve(z_plane_inlier, np.array(threshs_inlier),
                                                      plot_fit=plot_fit, predict_z_plane=z_plane)
-    
-    # spots_std = np.std(spots_inlier)
-    # spots_mean = np.mean(spots_inlier)
-    
-    # spots_range = [spots_mean - 3*spots_std, spots_mean + 3*spots_std]
-    # spots_range = np.clip(spots_range, a_min=min_spots, a_max=max_spots)
     
     smooth_thresh_ptp = np.ptp(smooth_thresh)
     threshs_range = [min(smooth_thresh) - (smooth_thresh_ptp/2), 
@@ -209,7 +215,16 @@ def set_thresh(image, fluo, inlier_planes, min_spots=int(100), max_spots=int(1e5
     return smooth_thresh
     
     
-def count_spots_per_cell(cell_df, gene, fluo, image, pp_masks_im, threshs, return_num_spots=False):
+def count_spots_per_cell(cell_df, 
+                         gene, 
+                         fluo, 
+                         image, 
+                         cp_masks_im, 
+                         pp_masks_im, 
+                         threshs, 
+                         inlier_planes,
+                         section_norm_factors,
+                         return_num_spots=False):
     
     n_planes = image.shape[2]
     
@@ -221,7 +236,8 @@ def count_spots_per_cell(cell_df, gene, fluo, image, pp_masks_im, threshs, retur
     for k in tqdm(range(n_planes)):
         
         spots = matrix_utils.count_spots(image[:,:,k], fluo, thresh=threshs[k])
-        num_spots.append(len(spots))
+        keep = cp_masks_im[spots[:, 0], spots[:, 1], k]
+        num_spots.append(sum(keep))
         
         masks_at_spots = pp_masks_im[:,:,k][spots[:,0], spots[:,1]]
         unique_masks, unique_counts = np.unique(masks_at_spots, return_counts=True)
@@ -231,25 +247,52 @@ def count_spots_per_cell(cell_df, gene, fluo, image, pp_masks_im, threshs, retur
         if len(unique_masks) != 0:
             for idx, mask in enumerate(unique_masks):
                 cell_spots_dict[mask] += unique_counts[idx]
+                
+    cp_pix_per_plane = np.sum(cp_masks_im, axis=(0, 1))
+    num_spots_norm = (num_spots / cp_pix_per_plane)
+    
+    # z_plane = np.arange(n_planes)
+    # smooth_num_spots = matrix_utils.fit_threshold_curve(z_plane, 
+    #                                                     np.array(num_spots_norm),
+    #                                                     ransac=True,
+    #                                                     plot_fit=False)
+    correction_factors = (num_spots_norm / np.median(num_spots_norm[inlier_planes]))
+    correction_factors = (1 / correction_factors)
+    
+    z_plane = cell_df['Z-plane']
+    pp = cell_df['Principal Plane']
+    pp_python = z_plane + pp - 2
+    pp_python = pp_python.values
+    correction_factors_cell = correction_factors[pp_python]
+    
+    cp_counts_per_plane_norm = (num_spots_norm * correction_factors)
+    
+    # median normalized cellpose counts per plane normalized to number of cellpose pix per plane
+    # aka on average how many spots per cellpose segmented pixel in each plane (should be the same across sections)
+    section_norm_factors[(uniq_id, gene)] = np.median(cp_counts_per_plane_norm[inlier_planes])
+    
+    for i, cell_id in enumerate(cell_df['Mask ID'].values):
+        cell_spots_dict[cell_id] = (cell_spots_dict[cell_id] * correction_factors_cell[i])
         
     cell_df[gene] = list(cell_spots_dict.values())
     
     if return_num_spots:
-        return cell_df, num_spots
+        return cell_df, section_norm_factors, num_spots
     else:
-        return cell_df
+        return cell_df, section_norm_factors
     
 
-def quantify_gene(cell_df, gene, image, pp_masks_im, load_thresh=True, 
-                  crop_im=True, row_slice=None, col_slice=None, return_num_spots=False):
+def quantify_gene(cell_df, gene, image, pp_masks_im, cp_masks_im, section_norm_factors, 
+                  load_thresh=True, crop_im=True, row_slice=None, col_slice=None, return_num_spots=False):
     
     fluo = gene_to_fluo[gene]
     
     if crop_im:
         image = image[row_slice, col_slice, :]
         pp_masks_im = pp_masks_im[row_slice, col_slice, :]
+        cp_masks_im = cp_masks_im[row_slice, col_slice, :]
     
-    image, _ = img_utils.correct_depth_attenuation(image, 
+    image, inlier_planes = img_utils.correct_depth_attenuation(image, 
                                                    scale_to_log_filter=True,
                                                    plot_fit=False,
                                                    fluo=fluo)
@@ -264,11 +307,33 @@ def quantify_gene(cell_df, gene, image, pp_masks_im, load_thresh=True,
         threshs = set_thresh(image, fluo, gene=gene)
     
     if return_num_spots:
-        cell_df, num_spots = count_spots_per_cell(cell_df, gene, fluo, image, pp_masks_im, threshs, return_num_spots=True)
-        return cell_df, num_spots
+        
+        cell_df, section_norm_factors, num_spots = count_spots_per_cell(cell_df, 
+                                                                        gene, 
+                                                                        fluo, 
+                                                                        image, 
+                                                                        cp_masks_im,
+                                                                        pp_masks_im, 
+                                                                        threshs, 
+                                                                        inlier_planes,
+                                                                        section_norm_factors,
+                                                                        return_num_spots=True)
+        
+        return cell_df, section_norm_factors, num_spots
+    
     else:
-        cell_df = count_spots_per_cell(cell_df, gene, fluo, image, pp_masks_im, threshs)
-        return cell_df
+        
+        cell_df, section_norm_factors = count_spots_per_cell(cell_df, 
+                                                             gene, 
+                                                             fluo, 
+                                                             image, 
+                                                             cp_masks_im,
+                                                             pp_masks_im, 
+                                                             threshs, 
+                                                             inlier_planes,
+                                                             section_norm_factors)
+        
+        return cell_df, section_norm_factors
 
 def calc_noise_floor(im, c=6):
     
@@ -278,33 +343,6 @@ def calc_noise_floor(im, c=6):
     
     return floor_im
     
-
-#%%
-
-gene = 'meis2'
-crop_im = True
-
-fluo = gene_to_fluo[gene]
-image = quant_gene_ims[gene].copy()
-
-if crop_im:
-    image = image[row_slice, col_slice, :]
-
-image, inlier_mask = img_utils.correct_depth_attenuation(image, 
-                                            scale_to_log_filter=True,
-                                            plot_fit=True,
-                                            fluo=fluo)
-
-set_thresh(image, gene_to_fluo[gene], inlier_mask, gene=gene, num_evals=100, plot_fit=True)
-
-cell_df, num_spots = quantify_gene(cell_df,
-                                   gene,
-                                   quant_gene_ims[gene],
-                                   pp_masks_im,
-                                   crop_im=True,
-                                   row_slice=row_slice,
-                                   col_slice=col_slice,
-                                   return_num_spots=True)
 
 #%% 
 
@@ -317,13 +355,8 @@ for gene in quant_genes:
     image = quant_gene_ims[gene].copy()
     image = image[row_slice, col_slice, :]
 
-    image, inlier_mask = img_utils.correct_depth_attenuation(image, 
-                                                scale_to_log_filter=True,
-                                                plot_fit=False,
-                                                fluo=fluo)
+    set_thresh(image, fluo, gene=gene, num_evals=100, plot_fit=False)
     
-    set_thresh(image, fluo, inlier_mask, gene=gene, num_evals=100, plot_fit=True)
-
 #%% 
 
 # genes_to_quant = ['phox2b', 'ralyl', 'zfhx3']
@@ -332,9 +365,76 @@ num_spots_dict = {}
 
 for gene in quant_genes:
     
-    cell_df, num_spots_dict[gene] = quantify_gene(cell_df, gene, quant_gene_ims[gene], pp_masks_im,
-                            crop_im=True, row_slice=row_slice, col_slice=col_slice, return_num_spots=True)
+    cell_df, section_norm_factors, num_spots_dict[gene] = quantify_gene(cell_df, 
+                                                                        gene, 
+                                                                        quant_gene_ims[gene], 
+                                                                        pp_masks_im, 
+                                                                        cp_masks_im,
+                                                                        section_norm_factors, 
+                                                                        crop_im=True, 
+                                                                        row_slice=row_slice, 
+                                                                        col_slice=col_slice, 
+                                                                        return_num_spots=True)
     
+#%%
+
+from estimateBackground import estimateBackground
+
+im_quant = tifffile.imread(os.path.join(data_dir,'r3_rph3a488.tif'))
+im_quant = np.transpose(im_quant,[1,2,0])
+im_quant[np.isnan(im_quant)] = 0
+
+b = estimateBackground(im_quant)
+im_sub_b = (im_quant - b)
+dff = (im_sub_b / b)
+
+from scipy import ndimage
+
+dff_sum_per_cell = ndimage.sum_labels(dff, labels=pp_masks_im, index=cell_df['Mask ID'].values)
+
+dff_cp = np.sum(
+    dff,
+    axis=(0, 1),
+    where=cp_masks_im,         
+    dtype=np.float64,   
+)
+
+cp_pix_per_plane = np.sum(cp_masks_im, axis=(0, 1))
+num_spots_norm = (num_spots / cp_pix_per_plane)
+
+# z_plane = np.arange(n_planes)
+# smooth_num_spots = matrix_utils.fit_threshold_curve(z_plane, 
+#                                                     np.array(num_spots_norm),
+#                                                     ransac=True,
+#                                                     plot_fit=False)
+correction_factors = (num_spots_norm / np.median(num_spots_norm[inlier_planes]))
+correction_factors = (1 / correction_factors)
+
+z_plane = cell_df['Z-plane']
+pp = cell_df['Principal Plane']
+pp_python = z_plane + pp - 2
+pp_python = pp_python.values
+correction_factors_cell = correction_factors[pp_python]
+
+cp_counts_per_plane_norm = (num_spots_norm * correction_factors)
+
+# median normalized cellpose counts per plane normalized to number of cellpose pix per plane
+# aka on average how many spots per cellpose segmented pixel in each plane (should be the same across sections)
+section_norm_factors[(uniq_id, gene)] = np.median(cp_counts_per_plane_norm[inlier_planes])
+
+
+cell_df['rph3a'] = list(dff_sum_per_cell)
+
+
+#%%
+
+cell_df_path = os.path.join(data_dir, uniq_id + '_cell_df.csv')
+section_norm_factors_path = os.path.join(data_dir, uniq_id + 'norm_factors.pkl')
+
+cell_df.to_csv(cell_df_path, index=False)
+with open(section_norm_factors_path, "wb") as f:
+    pickle.dump(section_norm_factors, f)
+
 #%%
 
 import matplotlib.pyplot as plt
