@@ -4,7 +4,7 @@ function flip_z(file)
 
     java.lang.Runtime.getRuntime.gc;
     
-    ImageJ
+    ImageJ;
 
     ij.IJ.run("Bio-Formats", strcat("open=",file) + ...
         " color_mode=Default open_all_series " + ...
@@ -12,9 +12,10 @@ function flip_z(file)
         "view=Hyperstack " + ...
         "stack_order=XYCZT")
 
+
     ij.IJ.run("Flip Z");
 
-    ij.IJ.saveAs("Tiff", file);
+    ij.IJ.saveAs(imp, "Tiff", file);
     ij.IJ.run("Close All");
     ij.IJ.run("Quit","");
     
