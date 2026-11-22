@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Use photutils to estimate the background of a 2D grayscale, 3D multichannel image,
-or 3D single-channel multi-Z image.
+Use photutils to estimate the background of a 2D grayscale, or 3D single-channel multi-Z image.
 Background is estimated using the sigma-clipped median in each box of a grid 
 that covers the input data to create a low-resolution background map.
 """
@@ -11,17 +10,16 @@ import numpy as np
 from astropy.stats import SigmaClip
 from photutils.background import Background2D, MedianBackground
 
-
 def estimateBackground(data):
 
     if data.ndim < 2 or data.ndim > 3:
         raise ValueError(
-            "Input image must be either 2D for a single channel, or 3D for multichannel/multi-Z")
+            "Input image must be either 2D or 3D")
 
     if data.ndim == 2:
         data = np.expand_dims(data, axis=2)
 
-    num_chans = np.shape(data)[2]
+    num_planes = np.shape(data)[2]
     
     box_size = 50
     filter_size = 3
@@ -30,8 +28,10 @@ def estimateBackground(data):
     bkg_estimator = MedianBackground()
 
     background = np.zeros(np.shape(data))
+    data = data.astype(np.float64)
+    data[data == 0] = np.nan
     
-    for i in range(num_chans):
+    for i in range(num_planes):
         
         bkg = Background2D(data[:,:,i],
                            box_size,
@@ -43,5 +43,3 @@ def estimateBackground(data):
         
     return background
 
-data = np.asarray(data)
-background = estimateBackground(data)
