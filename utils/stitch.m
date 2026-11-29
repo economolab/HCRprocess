@@ -10,6 +10,8 @@ function stitch(file, shadingCorrection, fusionMethod, stripeCorrection, d, file
     end
     
     if shadingCorrection
+        terminate(pyenv)
+        pyenv('Version', 'C:\Users\economolab\anaconda3\envs\HCRprocess\python.exe')
         pyenv('ExecutionMode', 'OutOfProcess');
         escapedFile = strrep(file, '\', '\\');
         inputStr = strcat(escapedFile, ',', stripeCorrection);
