@@ -17,10 +17,10 @@ from analysis_utils import load_data, filter_data, img_utils, matrix_utils
 
 #%%
 
-exp_dirs = [r'D:\2026-01-16_MC_SC_17']
+exp_dirs = [r'D:\2026-09-12_FN_SNr_2']
 # masks_im_f = r'D:\2026-01-16_MC_SC_17\post\masks\s03L\s03L_masks_qc_final.tif'
-masks_im_f = r'D:\2026-01-16_MC_SC_17\post\masks\s03L\s03L_cp_masks.tif'
-neur_im_f = r'D:\2026-01-16_MC_SC_17\post\core_output\s03L\r1_neur445.tif'
+masks_im_f = r'D:\2026-09-12_FN_SNr_2\post\masks\s01L\s01L_masks_qc.tif'
+neur_im_f = r'D:\2026-09-12_FN_SNr_2\post\core_output\s01L\r1_neur445.tif'
 
 n_components = 3
 min_pc_percentile = 10
@@ -108,13 +108,18 @@ def write_projection_image(proj_im_f, proj_im):
 # cell_df_gene = filter_data.filt_cells(cell_df_gene, 's03L')
 # cell_df_gene = filter_data.filt_features(cell_df_gene, genes=True)
 
-cell_df_orig = load_data.load_cell_df('MC_SC_17_s03L_new_spot_all_cells.csv')
-cell_df_orig = filter_data.filt_cells(cell_df_orig, 's03L')
+# cell_df_orig = load_data.load_cell_df('contra_1_labeled.csv')
+# cell_df_orig = filter_data.filt_cells(cell_df_orig, 's03L')
 
-cell_df_gene = load_data.load_cell_df('MC_SC_17_s03L_new_spot_all_cells.csv')
-cell_df_gene = filter_data.filt_cells(cell_df_gene, 's03L')
+import pandas as pd
+cell_df_orig = pd.read_csv('D:\\2026-09-12_FN_SNr_2\\post\\core_output\\s01L\\s01L_cell_matrix.csv')
+
+cell_df_gene = pd.read_csv('D:\\2026-09-12_FN_SNr_2\\post\\core_output\\s01L\\s01L_cell_matrix.csv')
+# cell_df_gene = filter_data.filt_cells(cell_df_gene, 's03L')
 cell_df_gene = filter_data.filt_features(cell_df_gene, genes=True)
-cell_df_gene = filter_data.filt_features(cell_df_gene, remove_features=['dtom_b', 'egfp_b'], genes=True)
+cell_df_gene = filter_data.filt_features(cell_df_gene, keep_features=['slc17a6_b', 'slc32a1_b',
+       'slc5a7_b', 'phox2b', 'ralyl', 'tenm2', 'ebf3', 'pcp4', 'tshz2',
+       'alcam', 'celf2', 'meis2', 'robo1', 'syt1', 'zfhx3', 'rph3a', 'snap25-atp1b1'], genes=True)
 
 #%%
 
@@ -225,13 +230,11 @@ write_projection_image('pca_projection.tif', proj_im)
 
 #%%
 
-anno_im_f = r'D:\2026-01-16_MC_SC_17\post\CCF_vols\s03L\s03Lannotation.tif'
+anno_im_f = r'D:\2026-09-12_FN_SNr_2\post\CCF_vols\s01L\s01Lannotation.tif'
 anno_bound_im = img_utils.gen_anno_bound(anno_im_f, dilation_iter=3)
 anno_bound_im = np.moveaxis(anno_bound_im, 2, 0)
 anno_bound_im = np.expand_dims(anno_bound_im, 0)
 anno_bound_im = anno_bound_im * 2000
-
-# %%
 
 tifffile.imwrite(
     "anno_bound.tif",
@@ -239,6 +242,7 @@ tifffile.imwrite(
     imagej=True,         
     metadata={"axes": "TZYX"},
 )
+
 #%%
 def make_projection_image(masks_im, neur_im, cell_df, latents, 
                           background_intensity=0.1):

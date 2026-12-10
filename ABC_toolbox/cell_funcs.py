@@ -262,6 +262,59 @@ def recalc_freqs(freqs, new_level='subclass'):
     
     return new_freqs
 
+def boot_super_gene_k(exp, meta, k_overrides, gene_names, k_default=1,
+               boot_factor=2):
+    """
+    gene_names  : sequence of gene names, one per column of exp.
+                  If None, keys of k_overrides are treated as column indices.
+    k_default   : int, number of cells summed per supercell for all genes
+                  not listed in k_overrides.
+    k_overrides : dict {gene: k} for the few genes that need a different k.
+    """
+
+    exp = exp.astype("uint16")
+    n_genes = exp.shape[1]
+
+    # build the per-gene k vector: default everywhere, then apply overrides
+    k = np.full(n_genes, k_default, dtype=int)
+
+    gene_to_col = {g: i for i, g in enumerate(gene_names)}
+    for g, kv in k_overrides.items():
+        k[gene_to_col[g]] = kv
+
+    # group genes by k so each distinct k is sampled once per cluster
+    k_groups = {kv: np.where(k == kv)[0] for kv in np.unique(k)}
+    max_k = max(k_groups.keys())
+
+    cluster = meta["cluster"].values
+    uniq_clu = np.unique(cluster)
+    exp_super = []
+    meta_super = []
+
+    for clu in tqdm(uniq_clu, desc="Bootstrapping supercells for each cluster..."):
+        
+        mask = (cluster == clu)
+        meta_clu = meta[mask]
+        meta_clu.reset_index(inplace=True)
+        exp_clu = exp[mask, :]
+        n_real_cells = exp_clu.shape[0]
+        n_super_cells = max(1, round(n_real_cells * boot_factor))
+
+        for _ in range(n_super_cells):
+            
+            idx = random.choices(range(n_real_cells), k=max_k)
+            exps = [exp_clu[i,:] for i in idx]
+            M_exp = np.stack(exps)
+            M_exp_cumsum = np.cumsum(M_exp, axis=0)
+            exp_super.append(M_exp_cumsum[k-1, np.arange(n_genes)])
+            meta_super.append(meta_clu.iloc[idx[0]])
+
+    exp_super = np.vstack(exp_super)
+    meta_super = pd.DataFrame(meta_super)
+    
+    return exp_super, meta_super
+
+
     
     
     
