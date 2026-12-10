@@ -10,7 +10,7 @@ import numpy as np
 from astropy.stats import SigmaClip
 from photutils.background import Background2D, MedianBackground
 
-def estimateBackground(data):
+def estimateBackground(data, mask):
 
     if data.ndim < 2 or data.ndim > 3:
         raise ValueError(
@@ -21,7 +21,9 @@ def estimateBackground(data):
 
     num_planes = np.shape(data)[2]
     
-    box_size = 50
+    # Average cell diameter was determined to be about 60 pixels. 
+    # This is a little over 3x that.
+    box_size = 200
     filter_size = 3
 
     sigma_clip = SigmaClip(sigma=3.0)
@@ -29,17 +31,29 @@ def estimateBackground(data):
 
     background = np.zeros(np.shape(data))
     data = data.astype(np.float64)
-    data[data == 0] = np.nan
+    zero_data_mask = (data == 0)
+    data[zero_data_mask] = np.nan
+    data[mask] = np.nan
     
     for i in range(num_planes):
         
-        bkg = Background2D(data[:,:,i],
-                           box_size,
-                           filter_size=filter_size,
-                           sigma_clip=sigma_clip,
-                           bkg_estimator=bkg_estimator)
+        try:
+            bkg = Background2D(data[:,:,i],
+                               box_size,
+                               filter_size=filter_size,
+                               sigma_clip=sigma_clip,
+                               bkg_estimator=bkg_estimator)
+            background[:,:,i] = bkg.background
+            
+        except ValueError as e:
+            if "All boxes contain" not in str(e):
+                raise
+            else:
+                if np.count_nonzero(zero_data_mask[:,:,i]) == 0:
+                    background[:,:,i] = 0
+                else:
+                    background[:,:,i] = np.nanmedian(data[:,:,i])
         
-        background[:,:,i] = bkg.background
         
     return background
 
