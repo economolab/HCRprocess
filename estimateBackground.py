@@ -31,28 +31,26 @@ def estimateBackground(data, mask):
 
     background = np.zeros(np.shape(data))
     data = data.astype(np.float64)
-    zero_data_mask = (data == 0)
-    data[zero_data_mask] = np.nan
-    data[mask] = np.nan
     
-    for i in range(num_planes):
+    for k in range(num_planes):
         
         try:
-            bkg = Background2D(data[:,:,i],
+            bkg = Background2D(data[:,:,k],
                                box_size,
+                               mask=mask[:,:,k],
                                filter_size=filter_size,
                                sigma_clip=sigma_clip,
                                bkg_estimator=bkg_estimator)
-            background[:,:,i] = bkg.background
+            background[:,:,k] = bkg.background
             
         except ValueError as e:
             if "All boxes contain" not in str(e):
                 raise
             else:
-                if np.count_nonzero(zero_data_mask[:,:,i]) == 0:
-                    background[:,:,i] = 0
+                if np.count_nonzero(~mask[:,:,k]) == 0:
+                    background[:,:,k] = 0
                 else:
-                    background[:,:,i] = np.nanmedian(data[:,:,i])
+                    background[:,:,k] = np.nanmedian(data[:,:,k])
         
         
     return background

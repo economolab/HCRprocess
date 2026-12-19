@@ -133,8 +133,8 @@ gene_to_fluo = {
     "rorb": "Alexa Fluor 594"
     }
 
-dff_genes = ['rph3a', 'snap25-atp1b1']
-dff_gene_im_fs = ['r3_rph3a488.tif', 'r1_neur445.tif']
+dff_genes = ['rph3a', 'snap25-atp1b1', 'wga']
+dff_gene_im_fs = ['r3_rph3a488.tif', 'r1_neur445.tif', 'r0_WGA546.tif']
     
 #%%
 
@@ -156,27 +156,13 @@ for data_dir in data_dirs:
     
     section = load_section(data_dir, mode='curated')
     
-    # section = load_section(data_dir)
-    # row_slice = section["row_slice"]
-    # col_slice = section["col_slice"]
-
     for gene in section["quant_genes"]:
         
         fluo = gene_to_fluo[gene]
         
         matrix_utils.set_thresh(section, gene, fluo, data_dir, 
-                                num_evals=100, plot_fit=True, second_iter=True)
-        
-        # fluo = gene_to_fluo[gene]
-        # image = section["quant_gene_ims"][gene].copy()
-        # image = image[row_slice, col_slice, :]
-        # cp_masks_im_crop = section["cp_masks_im"].copy()
-        # cp_masks_im_crop = cp_masks_im_crop[row_slice, col_slice, :]
-        # ccf_vol_crop = section["ccf_vol"].copy()
-        # ccf_vol_crop = ccf_vol_crop[row_slice, col_slice, :]
-        
-        # matrix_utils.set_thresh(image, fluo, cp_masks_im_crop, data_dir, 
-        #                         ccf_vol=ccf_vol_crop, gene=gene, num_evals=100, plot_fit=False, second_iter=True)
+                                num_iters=3, num_evals=100, 
+                                plot_fit=False)
         
         
 #%%
@@ -205,12 +191,11 @@ for data_dir in data_dirs:
         
         fluo = gene_to_fluo[gene]
 
-        cell_df, section_norm_factors, num_spots = matrix_utils.quantify_gene(section, gene, fluo, data_dir, 
-                                                                              load_thresh=True,
-                                                                              return_num_spots=True)
+        cell_df, num_spots = matrix_utils.quantify_gene(section, gene, fluo, data_dir, 
+                                                        load_thresh=True,
+                                                        return_num_spots=True)
         
         section["cell_df"] = cell_df
-        section["section_norm_factors"] = section_norm_factors
         
     for i in range(len(dff_genes)):
         
@@ -218,26 +203,21 @@ for data_dir in data_dirs:
         dff_gene_im_f = dff_gene_im_fs[i]
         dff_gene_im_f = os.path.join(data_dir, dff_gene_im_f)
         
-        cell_df, section_norm_factors = matrix_utils.quant_gene_dff(cell_df, 
-                                                                    section_norm_factors, 
-                                                                    dff_gene_im_f, 
-                                                                    pp_masks_im, 
-                                                                    cp_masks_im, 
-                                                                    ccf_vol,
-                                                                    gene, 
-                                                                    uniq_id,
-                                                                    crop_im=True, 
-                                                                    row_slice=row_slice, 
-                                                                    col_slice=col_slice)
+        cell_df = matrix_utils.quant_gene_dff(
+            section,
+            dff_gene_im_f, 
+            gene
+        )
+        
+        section["cell_df"] = cell_df
         
     masks, counts = np.unique(section["pp_masks_im"], return_counts=True)
     cell_df["cell_area"] = cell_df["Mask ID"].map(dict(zip(masks, counts)))
     
     section = img_utils.register_cells_to_ccf(section, data_dir)
         
-    cell_df.to_csv(os.path.join(data_dir,section["uniq_id"]+'_cell_matrix.csv'))
-    with open(os.path.join(data_dir,section["uniq_id"]+'_norm_factors.pkl'), "wb") as f:
-        pickle.dump(section_norm_factors, f)
+    cell_df.to_csv(os.path.join(data_dir, section["uniq_id"] + '_cell_matrix.csv'))
+
         
 #%%
 
@@ -786,8 +766,26 @@ plt.colorbar()
 
 #%%
 
+matrix_utils.set_thresh(section, gene, fluo, data_dir, 
+                        num_iters=5, num_evals=100, 
+                        plot_fit=True)
+
+#%%
+
 fluo = gene_to_fluo[gene]
 
-matrix_utils.set_thresh(section, gene, fluo, data_dir, 
-                        num_evals=100, plot_fit=True, second_iter=True)
+cell_df, num_spots = matrix_utils.quantify_gene(section, gene, fluo, data_dir, 
+                                                load_thresh=True,
+                                                return_num_spots=True)
 
+#%%
+
+gene = dff_genes[i]
+dff_gene_im_f = dff_gene_im_fs[i]
+dff_gene_im_f = os.path.join(data_dir, dff_gene_im_f)
+
+cell_df, section_norm_factors = matrix_utils.quant_gene_dff(
+    section,
+    dff_gene_im_f, 
+    gene
+)
